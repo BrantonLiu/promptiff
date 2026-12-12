@@ -1,5 +1,27 @@
 import { validateSession } from './core.mjs';
 
+// This short example uses the same local comparison as pasted text.
+export const bookClub = validateSession({
+  version: 1,
+  title: '示例 · 读书会通知',
+  turns: [
+    {
+      id: 't1',
+      label: '通知要求',
+      text: '周六下午两点开始。\n本次读书会报名限额十二人。\n请自带水杯。',
+    },
+  ],
+  artifacts: [
+    {
+      id: 'a1',
+      title: '读书会通知',
+      turnId: 't1',
+      format: 'markdown',
+      text: '周六下午两点开始。\n\n本次读书会报名限额二十人。\n\n现场提供茶点。',
+    },
+  ],
+});
+
 // Edited from the two user turns in this project's canvas task. Artifacts are
 // deliberate demonstration rewrites, not transcripts of delivered features.
 export const demo = validateSession({

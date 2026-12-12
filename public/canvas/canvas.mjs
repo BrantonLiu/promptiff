@@ -8,7 +8,7 @@ import {
   words,
 } from './core.mjs';
 const $ = (selector) => document.querySelector(selector);
-import { demo, demoProvenance } from './demo.mjs';
+import { bookClub, demo, demoProvenance } from './demo.mjs';
 import { prepareDocument, renderDocument } from './document.mjs';
 import { demoVectors, demoModel } from './demo-vectors.mjs';
 import { colorPresets, colorStorageKey, readColors, blendColors } from './colors.mjs';
@@ -19,10 +19,11 @@ function loadColors() {
   return readColors(storage);
 }
 let colors = loadColors();
-let sessions = [demo],
+const entry = new URLSearchParams(location.search);
+let sessions = [bookClub, demo],
   sessionIndex = 0,
-  artifactIndex = 1,
-  selected = new Set(demo.turns.map((t) => t.id)),
+  artifactIndex = current().artifacts.length - 1,
+  selected = new Set(current().turns.map((t) => t.id)),
   mode = 'semantic',
   threshold = 0.65,
   onlyGaps = false,
@@ -64,13 +65,18 @@ function eligible() {
   );
 }
 function resetSelection() {
+  onlyGaps = false;
+  $('#only-gaps').checked = false;
+  toggleDetails(false);
+  $('#changes').open = false;
+  $('#requirements').open = false;
   selected = new Set(eligible().map((t) => t.id));
   active = -1;
   vectors = null;
 }
 function renderSelectors() {
   $('#sessions').replaceChildren(
-    ...sessions.map((s, i) => new Option(s.title, String(i))),
+    ...sessions.map((s, i) => new Option(s === demo ? '示例 · 多轮 Agent 方案' : s.title, String(i))),
   );
   $('#sessions').value = String(sessionIndex);
   $('#artifacts').replaceChildren(
@@ -306,8 +312,9 @@ function render() {
   $('#paper-title').textContent = artifact().title;
   $('#format').textContent =
     artifact().format === 'markdown' ? 'MD' : artifact().format.toUpperCase();
-  $('#demo-note').hidden = !isDemo;
-  $('#demo-provenance').textContent = demoProvenance;
+  $('#demo-note').hidden = !isDemo && current() !== bookClub;
+  $('#demo-provenance').textContent = isDemo ? demoProvenance :
+    '这份虚构的通知改了人数、漏了水杯，还多写了茶点。切换上方会话可查看多轮 Agent 方案。';
   $('#selected-count').textContent = `${selected.size} / ${eligible().length}`;
   $('#session-info').textContent =
     `${current().title} · ${current().turns.length} 轮 prompt · ${current().artifacts.length} 个产出物`;
@@ -326,12 +333,15 @@ function render() {
             : capabilities?.engine === 'remote'
               ? '远程语义'
               : '本地语义'
-          : '字面预览 · 未接语义'
+          : '当前使用字面比对'
         : '字面比对';
+  $('[data-mode="semantic"]').textContent =
+    (isDemo && !capabilities) || ['local', 'remote'].includes(capabilities?.engine)
+      ? '语义比对' : '逐句比对';
   $('#engine-status').textContent = pending ? '语义计算中…' : engineName;
   $('#engine-notice').textContent =
     isDemo && !capabilities
-      ? `示例使用 ${demoModel.name} 预先计算的真实句向量，筛选时在浏览器内重新匹配。导入自己的文本后需接入本地模型或远程 API，否则使用字面预览。`
+      ? `示例使用 ${demoModel.name} 预先计算的真实句向量，筛选时在浏览器内重新匹配。导入自己的文本后需接入本地模型或远程 API，否则使用字面比对。`
       : capabilities?.engine === 'remote'
         ? `使用已授权的远程 API：${capabilities.endpoint}。仅发送当前所选文本。`
         : capabilities?.engine === 'local'
@@ -346,13 +356,23 @@ function render() {
   $('#check-changes').disabled = !result;
   if (!result) toggleDetails(false);
   $('#check-changes').classList.toggle('attention', count > 0);
-  $('#change-count').textContent = count ?? '—';
+  $('#change-label').textContent = count === 0 ? '暂未检测到关键变化' : '关键变化';
+  $('#change-count').textContent = count === 0 ? '' : count ?? '—';
   $('#check-requirements').disabled = !result || mode === 'preview';
   $('#requirement-count').textContent = result && mode !== 'preview'
     ? String(result.coverage.filter((ref) => ref.score < threshold).length)
     : '—';
-  $('#comparison-note').hidden = !comparisonError;
-  $('#comparison-note').textContent = comparisonError;
+  let hint = '';
+  if (result) {
+    hint = '相似度只反映句子接近程度。关键变化检查数字、否定和部分条件，仍可能漏检。';
+    if (current() === bookClub && threshold === 0.65) {
+      hint = onlyGaps
+        ? '茶点是原要求里没有的内容。取消「只看可能新增」查看整份通知。'
+        : '点「关键变化」核对人数，点「可能遗漏」找缺少的要求。';
+    }
+  }
+  $('#comparison-note').textContent = comparisonError || hint;
+  $('#comparison-note').hidden = !comparisonError && !hint;
   $('#legend').hidden =
     mode === 'preview' || mode === 'diff' || mode === 'review';
   $('#legend').replaceChildren(
@@ -373,11 +393,11 @@ function render() {
     for (const [label, value] of [
       [result.semantic ? '相似度' : '字面相似度', scoreText(mean)],
       [
-        '需求对应',
+        '找到对应的要求',
         `${result.coverage.filter((s) => s.score >= threshold).length}/${source.length}`,
       ],
       [
-        '低匹配产出',
+        '可能新增',
         result.rows.filter((r) => r.candidates[0].score < threshold).length,
       ],
     ]) {
@@ -438,7 +458,7 @@ function render() {
       output.append(section);
     }
     if (!output.children.length)
-      output.append(el('p', '当前阈值下没有低匹配产出。', 'empty'));
+      output.append(el('p', '当前阈值下未发现可能新增的句子。', 'empty'));
   } else {
     renderDocument(output, prepared, (node, unit) => {
       const row = result.rows[unit.index];
@@ -477,7 +497,7 @@ function render() {
           node.hidden = true;
       });
       if (result.rows.every((row) => row.candidates[0].score >= threshold))
-        output.replaceChildren(el('p', '当前阈值下没有低匹配产出。', 'empty'));
+        output.replaceChildren(el('p', '当前阈值下未发现可能新增的句子。', 'empty'));
     }
     updateActive();
   }
@@ -525,15 +545,17 @@ function inspect() {
   }
   if (!flagged.length) list.append(el('p', result ? '未检测到关键变化。' : '暂无比对结果。', 'subtle'));
   const row = mode !== 'preview' && result?.rows[active];
+  box.hidden = !row && ($('#changes').open || $('#requirements').open);
   if (row) {
     box.append(
       el('div', result.semantic ? '语义相似度' : '字面相似度', 'detail-label'),
       el('div', scoreText(row.candidates[0].score), 'detail-score'),
       ...(row.changes.length ? [el('p', describeChanges(row), 'change-label')] : []),
       el('p', row.text, 'quote'),
-      el('div', '对应的 prompt', 'detail-label'),
+      el('div', row.candidates[0].score < threshold ? '未找到足够接近的要求' : '相关要求', 'detail-label'),
     );
     for (const match of row.candidates) {
+      if (match.score === 0 && !(row.changes.length && match === row.candidates[0])) continue;
       const ref = source[match.index],
         candidate = el('button', undefined, 'candidate');
       candidate.append(
@@ -565,6 +587,13 @@ function inspect() {
   const gaps = result?.coverage.filter((s) => s.score < threshold) || [];
   $('#gap-count').textContent = result ? String(gaps.length) : '—';
   for (const ref of gaps) {
+    const nearest = result.rows[ref.targetIndex];
+    if (ref.score === 0 && !(nearest.changes.length && nearest.candidates[0].index === ref.index)) {
+      const gap = el('div', undefined, 'gap');
+      gap.append(el('small', ref.label + ' · 未找到对应句'), el('span', ref.text));
+      $('#gaps').append(gap);
+      continue;
+    }
     $('#gaps').append(reviewLink(ref.targetIndex,
       `${ref.label} · ${scoreText(ref.score)} · 查看最近产出`, ref.text));
   }
@@ -572,7 +601,7 @@ function inspect() {
     $('#gaps').append(
       el(
         'p',
-        result ? '当前阈值下没有低匹配要求。' : '选择 prompt 后显示。',
+        result ? '当前阈值下未发现可能遗漏的要求。' : '选择 prompt 后显示。',
         'subtle',
       ),
     );
@@ -585,10 +614,7 @@ function addSession(value) {
   resetSelection();
   renderSelectors();
   $('#settings-dialog').close();
-  toggleDetails(false);
   if (mode === 'preview') mode = 'lexical';
-  onlyGaps = false;
-  $('#only-gaps').checked = false;
   void recalculate();
 }
 $('#sessions').addEventListener('change', () => {
@@ -689,7 +715,7 @@ function openPaste() {
   $('#settings-dialog').close();
   const warning = $('#paste-remote');
   warning.hidden = capabilities?.engine !== 'remote' || mode !== 'semantic';
-  if (!warning.hidden) warning.textContent = `放入画布后将发送所选文本至 ${capabilities.endpoint} 进行远程计算。`;
+  if (!warning.hidden) warning.textContent = `开始比对后将发送所选文本至 ${capabilities.endpoint} 进行远程计算。`;
   $('#paste-dialog').showModal();
   $('#prompt-text').focus();
 }
@@ -697,12 +723,20 @@ $('#paste').addEventListener('click', openPaste);
 $('#new-comparison').addEventListener('click', openPaste);
 $('#paste-form').addEventListener('submit', (event) => {
   event.preventDefault();
+  for (const field of [$('#prompt-text'), $('#result-text')]) {
+    if (!field.value.trim()) {
+      field.setCustomValidity('请输入非空文本。');
+      field.reportValidity();
+      field.addEventListener('input', () => field.setCustomValidity(''), { once: true });
+      return;
+    }
+  }
   try {
     addSession({
       version: 1,
       title: '粘贴的比对',
       turns: [
-        { id: 't1', label: '01 · 我的 prompt', text: $('#prompt-text').value },
+        { id: 't1', label: '01 · 我的要求', text: $('#prompt-text').value },
       ],
       artifacts: [
         {
@@ -772,7 +806,7 @@ $('#toggle-details').addEventListener('click', () =>
 function setTurnsOpen(open) {
   $('#turns').classList.toggle('expanded', open);
   $('#toggle-turns').setAttribute('aria-expanded', String(open));
-  $('#toggle-turns').textContent = open ? '收起轮次' : '展开轮次';
+  $('#toggle-turns').textContent = open ? '收起要求' : '展开要求';
 }
 $('#toggle-turns').addEventListener('click', () =>
   setTurnsOpen(!$('#turns').classList.contains('expanded')));
@@ -780,11 +814,16 @@ for (const name of ['changes', 'requirements']) {
   const button = $('#check-' + name);
   const section = $('#' + name);
   section.addEventListener('toggle', () => {
+    $('#inspection').hidden = active < 0 && ($('#changes').open || $('#requirements').open);
     button.setAttribute('aria-expanded', String(section.open && !$('#details').hidden));
   });
   button.addEventListener('click', () => {
     detailsTrigger = button;
-    section.open = true;
+    active = -1;
+    updateActive();
+    $('#changes').open = name === 'changes';
+    $('#requirements').open = name === 'requirements';
+    inspect();
     toggleDetails(true);
     const summary = section.querySelector('summary');
     summary.focus();
@@ -872,4 +911,15 @@ if (token) {
 renderSelectors();
 applyColors(false);
 if (!selectedColorPreset()) $('#custom-colors').open = true;
-void recalculate();
+await recalculate();
+// Entry links select a view only. A local CLI session always takes precedence.
+if (!token) {
+  if (entry.get('new') === '1') openPaste();
+  else if (current() === bookClub) {
+    switch (entry.get('review')) {
+      case 'changes': $('#check-changes').click(); break;
+      case 'requirements': $('#check-requirements').click(); break;
+      case 'additions': $('#only-gaps').click(); break;
+    }
+  }
+}

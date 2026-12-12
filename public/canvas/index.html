@@ -24,8 +24,8 @@
           ><select id="sessions"></select>
         </div>
         <div class="section-row">
-          <h1>Prompt 轮次 <span id="selected-count"></span></h1>
-          <button id="toggle-turns" aria-controls="turns" aria-expanded="false">展开轮次</button>
+          <h1>我的要求 <span id="selected-count"></span></h1>
+          <button id="toggle-turns" aria-controls="turns" aria-expanded="false">展开要求</button>
           <button id="all">全选</button>
         </div>
         <div id="turns"></div>
@@ -38,7 +38,7 @@
       <section class="workspace-canvas" aria-label="产出画布">
         <div class="canvas-head">
           <div class="artifact-picker">
-            <label for="artifacts">产出物</label
+            <label for="artifacts">AI 产出</label
             ><select id="artifacts"></select>
           </div>
           <button
@@ -65,10 +65,10 @@
         </div>
         <div class="reading-meta">
           <div class="summary" id="summary"></div>
-          <button id="check-requirements" aria-expanded="false" aria-controls="details">低匹配要求 <span id="requirement-count">—</span></button>
-          <button id="check-changes" aria-controls="details" aria-expanded="false">关键变化 <span id="change-count">—</span></button>
+          <button id="check-requirements" aria-expanded="false" aria-controls="details">可能遗漏 <span id="requirement-count">—</span></button>
+          <button id="check-changes" aria-controls="details" aria-expanded="false"><span id="change-label">关键变化</span> <span id="change-count">—</span></button>
           <label class="filter"
-            ><input id="only-gaps" type="checkbox" /> 只看低匹配产出</label
+            ><input id="only-gaps" type="checkbox" /> 只看可能新增</label
           >
         </div>
         <p id="comparison-note" class="comparison-note" hidden></p>
@@ -105,7 +105,7 @@
           <div id="change-list"></div>
         </details>
         <details id="requirements" class="gaps-section">
-          <summary>低匹配要求 <span id="gap-count"></span></summary>
+          <summary>可能遗漏 <span id="gap-count"></span></summary>
           <p class="subtle">当前产出中未找到足够接近的句子；请结合原文确认是否遗漏。</p>
           <div id="gaps"></div>
         </details>
@@ -168,7 +168,7 @@
         <div class="setting-row">
           <div>
             <h3>低匹配阈值</h3>
-            <p>低于此值的句子会标为低匹配。</p>
+            <p>低于此值的要求列入「可能遗漏」，产出列入「可能新增」。</p>
           </div>
           <label class="threshold"
             ><span class="sr-only">低匹配阈值</span
@@ -190,7 +190,7 @@
         <details class="method-note">
           <summary>分数如何理解</summary>
           <p>
-            分数衡量句子表达的接近程度，不是需求完成率。否定、数字和条件变化需要结合原文判断。低匹配要求表示当前产出没有与其足够接近的句子。
+            分数衡量句子表达的接近程度，不是需求完成率。否定、数字和条件变化需要结合原文判断。可能遗漏表示当前产出没有与其足够接近的句子。
           </p>
           <p>
             文档标题与表头保留排版，不计入句子得分。逐词比对、Git比对和逐字比对按字面最近句配对；Git比对左右展示增删，逐字比对在同一行标出字符变化。逐词比对使用浏览器内置分词，相似色表示原位保留，不相似色表示新增、替换或移位，不表示词义相似度。
@@ -266,24 +266,24 @@
         <h2 id="paste-title">新建比对</h2>
         <button data-close="paste-dialog" aria-label="关闭文本输入">×</button>
       </div>
-      <p class="subtle">先粘贴一轮要求和一份产出；多轮 prompt 可通过会话 JSON 导入。刷新前可导出会话。</p>
+      <p class="subtle">粘贴原始要求和 AI 写的正文。刷新会清空本页内容，需要保留时请先导出会话。</p>
       <p id="paste-remote" class="subtle" hidden></p>
       <form id="paste-form">
-        <label for="prompt-text">你的 prompt</label
+        <label for="prompt-text">我的要求</label
         ><textarea
-          id="prompt-text"
+          id="prompt-text" placeholder="例如：周六下午两点开始。限额十二人。请自带水杯。"
           rows="5"
           required
           maxlength="30000"
         ></textarea
         ><label for="result-text">AI 的产出（支持 Markdown）</label
         ><textarea
-          id="result-text"
+          id="result-text" placeholder="例如：周六下午两点开始。限额二十人。现场提供茶点。"
           rows="7"
           required
           maxlength="30000"
         ></textarea
-        ><button class="primary" type="submit">放入画布</button>
+        ><button class="primary" type="submit">开始比对</button>
       </form>
     </dialog>
     <script type="module" src="./canvas.mjs"></script>

@@ -127,11 +127,47 @@ export function validateComparison(source, target) {
 
 // Inspect the closest sentence independently of the similarity threshold.
 // Keep the original tokens so a reviewer can see exactly what changed.
+const measures =
+  /万元|亿元|元|美元|人民币|天|年|月|日|小时|分钟|毫秒|秒|公斤|千克|克|公里|米|次|个|人|名|位/;
+const number = /(?:[+\-−]\s*)?[$¥€£]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][+-]?\d+)?/;
+const otherUnits =
+  /%|‰|(?:[kmgt]?i?b|kg|ms|km|cm|hours?|days?|minutes?|seconds?)\b/;
+// Require a measure after a Chinese numeral to avoid matching words such as
+// “统一” and “三思而后行”. Prefer the complete measure in “两千克”.
+const hanQuantity = String.raw`([零〇一二两三四五六七八九十][零〇一二两三四五六七八九十百千]*?)\s*(${measures.source})`;
+const numericSignal = new RegExp(
+  String.raw`${number.source}(?:\s*(?:${measures.source}|${otherUnits.source}))?|${hanQuantity}`,
+  'giu',
+);
+const wholeQuantity = new RegExp(`^${hanQuantity}$`, 'u');
+
+function quantityKey(token) {
+  const match = wholeQuantity.exec(token);
+  if (!match) return token;
+  const [, text, unit] = match;
+  const digits = text
+    .replaceAll('两', '二')
+    .replaceAll('〇', '零')
+    .replace(/[零一二三四五六七八九]/gu, (c) =>
+      '零一二三四五六七八九'.indexOf(c),
+    );
+  // Years can be read digit by digit. Keep ranges like “两三天” literal.
+  if (unit === '年' && /^\d{4}$/.test(digits)) return digits + unit;
+  // Do not interpret the abbreviated “一百二” (often 120) as “一百零二”.
+  if (/[百千][1-9]$/u.test(digits)) return token;
+  // Match explicit thousands, hundreds, tens and ones in descending order.
+  const places =
+    /^(?:([1-9])千)?(?:0?([1-9])百)?(?:0?([1-9])十)?(?:0?(\d))?$/.exec(
+      digits.replace(/^十/, '1十'),
+    );
+  if (!places) return token;
+  const [, thousands = 0, hundreds = 0, tens = 0, ones = 0] = places;
+  return (
+    String(thousands * 1000 + hundreds * 100 + tens * 10 + Number(ones)) + unit
+  );
+}
 const signals = [
-  [
-    'number',
-    /(?:[+\-−]\s*)?[$¥€£]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][+-]?\d+)?(?:\s*(?:%|‰|万元|亿元|元|美元|人民币|天|年|月|日|小时|分钟|毫秒|秒|公斤|千克|克|公里|米|次|个|人|(?:[kmgt]?i?b|kg|ms|km|cm|hours?|days?|minutes?|seconds?)\b))?/giu,
-  ],
+  ['number', numericSignal],
   [
     'negation',
     /禁止|没有|不得|无需|不可|不能|不许|不要|不|严禁|拒绝|未曾|未能|无须|\b(?:not|never|no|without|cannot|forbidden|prohibited)\b|n['’]t\b/giu,
@@ -149,7 +185,10 @@ export function keyChanges(before, after) {
       (text.match(pattern) || []).map((token) => token.trim());
     const from = tokens(before),
       to = tokens(after);
-    const normalize = (values) => values.join('|').replace(/\s/g, '');
+    const normalize = (values) =>
+      (type === 'number' ? values.map(quantityKey) : values)
+        .join('|')
+        .replace(/\s/g, '');
     if (normalize(from) !== normalize(to)) changes.push({ type, from, to });
   }
   return changes;
@@ -203,7 +242,8 @@ export function compare(source, target, vectors = null) {
     const context = (value) =>
       signals
         .reduce((s, [, pattern]) => s.replace(pattern, ''), value)
-        .replace(/\s/g, '');
+        .replace(/\s/g, '')
+        .replace(/[。！？!?；;.,，]+$/u, '');
     const changes =
       best.score >= (vectors ? 0.8 : 0.35) ||
       (vectors && lexical(ref, text) >= 0.35) ||

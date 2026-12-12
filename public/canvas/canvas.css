@@ -716,10 +716,13 @@ summary {
   margin-top: 32px;
   font-size: 12px;
 }
+#inspection[hidden] + .gaps-section {
+  margin-top: 0;
+}
 .gaps-section > summary {
   scroll-margin-top: 58px;
   font-weight: 550;
-  padding-bottom: 12px;
+  margin-bottom: 12px;
 }
 #gap-count {
   margin-left: 8px;
@@ -761,6 +764,9 @@ dialog {
   padding: 28px;
   color: inherit;
   box-shadow: 0 24px 100px #1c33272b;
+}
+#paste-form {
+  margin-top: 18px;
 }
 dialog::backdrop {
   background: #21372d38;
@@ -1174,6 +1180,7 @@ textarea {
   .privacy { max-width: 20vw; }
   #new-comparison { padding: 6px; font-size: 12px; }
   .modes { gap: 12px; }
+  [data-mode="preview"] { padding: 6px; font-size: 12px; }
   .toolbar { gap: 4px; }
   .reading-meta { justify-content: flex-start; }
 }

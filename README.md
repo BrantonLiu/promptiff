@@ -60,7 +60,7 @@ To include a comparison with each document delivery, give your agent the “Docu
 - **local**: Runs sentence-embedding comparisons in a local Python environment after you install `cli/requirements.txt`. The first run downloads a pinned model version.
 - **remote**: Connects to your own embeddings API. You must explicitly select it, configure environment variables, and pass `--allow-remote`.
 
-The demo includes precomputed sentence embeddings. Until you connect a model, your own text appears as a literal preview and does not receive a demo score. Similarity scores cannot confirm that requirements were met; check changes to negation, numbers, and subjects yourself.
+The book club example and pasted text use literal matching. Switch to the multi-turn Agent example for precomputed sentence embeddings. Your own text requires a connected model for semantic comparison. Similarity scores cannot confirm that requirements were met; check changes to negation, numbers, and subjects yourself.
 
 ## Development
 

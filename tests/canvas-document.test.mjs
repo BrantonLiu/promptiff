@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { prepareDocument, inlineTokens } from '../public/canvas/document.mjs';
 import { sentences, compare } from '../public/canvas/core.mjs';
-import { demo } from '../public/canvas/demo.mjs';
+import { bookClub, demo } from '../public/canvas/demo.mjs';
 import { demoVectors, demoModel } from '../public/canvas/demo-vectors.mjs';
 
 test('Markdown keeps document structure and compares body sentences without heading syntax', () => {
@@ -96,4 +96,17 @@ test('bundled demo semantics are reproducible, cover both artifacts and recomput
         row.candidates[0].score !== firstTurn.rows[i].candidates[0].score,
     ),
   );
+});
+
+test('first comparison surfaces one changed quantity, a missing cup and added refreshments', () => {
+  const source = sentences(bookClub.turns[0].text).map((s) => ({ text: s.trim() }));
+  const artifact = bookClub.artifacts[0];
+  const target = prepareDocument(artifact.text, artifact.format).units.map((u) => u.text);
+  const { rows, coverage, semantic } = compare(source, target);
+  assert.equal(semantic, false);
+  assert.deepEqual(rows.flatMap((row) => row.changes), [
+    { type: 'number', from: ['十二人'], to: ['二十人'] },
+  ]);
+  assert.deepEqual(coverage.filter((s) => s.score < 0.65).map((s) => s.text), ['请自带水杯。']);
+  assert.deepEqual(rows.filter((s) => s.candidates[0].score < 0.65).map((s) => s.text), ['现场提供茶点。']);
 });
