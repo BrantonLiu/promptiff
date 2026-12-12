@@ -254,6 +254,39 @@ export function compare(source, target, vectors = null) {
   });
   return { rows, coverage, semantic: !!vectors };
 }
+
+// Keep the raw scores in the CLI report. In the canvas a short quantity edit
+// can score below the threshold even when both sides refer to the same limit.
+export function reviewGaps({ rows, coverage }, threshold) {
+  const requirements = new Set(coverage.filter((ref) => ref.score < threshold));
+  const additions = new Set(rows.filter((row) => row.candidates[0].score < threshold));
+  function frame(text) {
+    const parts = [];
+    let start = 0;
+    for (const match of text.matchAll(numericSignal)) {
+      parts.push(text.slice(start, match.index).replace(/\s/g, ''));
+      start = match.index + match[0].length;
+    }
+    if (!parts.length) return null;
+    parts.push(text.slice(start).replace(/\s/g, '').replace(/[。！？!?；;.,，]+$/u, ''));
+    return parts.some((part) => /\p{L}/u.test(part)) ? parts : null;
+  }
+  for (const row of additions) {
+    const ref = coverage[row.candidates[0].index];
+    if (ref.targetIndex !== row.index) continue;
+    const before = frame(ref.text);
+    if (!before) continue;
+    const after = frame(row.text);
+    // Require a shared, non-numeric context and numbers in the same slots.
+    if (after && before.length === after.length &&
+        before.every((part, i) => part === after[i])) {
+      requirements.delete(ref);
+      additions.delete(row);
+    }
+  }
+  return { requirements, additions };
+}
+
 const wordSegmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
 export function words(text) {
   return Array.from(wordSegmenter.segment(text), ({ segment }) => segment);

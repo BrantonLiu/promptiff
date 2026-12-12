@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compare, keyChanges } from '../public/canvas/core.mjs';
+import { compare, keyChanges, reviewGaps } from '../public/canvas/core.mjs';
 
 test('book club capacity changes survive low lexical scores and optional punctuation', () => {
   for (const text of ['限额十二人。', '限额十二人']) {
@@ -44,4 +44,22 @@ test('Chinese integer quantities compare by value while findings retain original
   assert.deepEqual(keyChanges('两三天', '23天'), [
     { type: 'number', from: ['两三天'], to: ['23天'] },
   ]);
+});
+
+test('mutual short quantity edits do not inflate missing or added counts', () => {
+  const source = ['限额十二人。', '请自带水杯。'].map((text) => ({ text }));
+  const result = compare(source, ['限额二十人。', '现场提供茶点。']);
+  const gaps = reviewGaps(result, 0.65);
+  assert.deepEqual([...gaps.requirements], [result.coverage[1]]);
+  assert.deepEqual([...gaps.additions], [result.rows[1]]);
+  assert.equal(result.coverage[0].score, 0.25);
+  assert.equal(result.rows[0].changes.length, 1);
+  for (const text of ['限额 12 人', '限额十二人']) {
+    const same = reviewGaps(compare(source, [text]), 0.65);
+    assert.equal(same.additions.size, 0);
+  }
+  for (const text of ['二十人限额', '取消限额二十人', '二十人']) {
+    const other = reviewGaps(compare(source, [text]), 0.95);
+    assert.equal(other.additions.size, 1);
+  }
 });

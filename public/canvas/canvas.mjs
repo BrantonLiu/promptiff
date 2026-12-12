@@ -3,6 +3,7 @@ import {
   validateSession,
   validateComparison,
   compare,
+  reviewGaps,
   diff,
   wordDiff,
   words,
@@ -40,6 +41,7 @@ const cache = new Map();
 let statusTimer;
 let comparisonError = '';
 let pending = false;
+let gaps;
 let detailsTrigger = $('#toggle-details');
 function status(text) {
   $('#status').textContent = text;
@@ -308,6 +310,7 @@ function updateActive() {
   });
 }
 function render() {
+  gaps = result ? reviewGaps(result, threshold) : null;
   const isDemo = current() === demo;
   $('#paper-title').textContent = artifact().title;
   $('#format').textContent =
@@ -360,7 +363,7 @@ function render() {
   $('#change-count').textContent = count === 0 ? '' : count ?? '—';
   $('#check-requirements').disabled = !result || mode === 'preview';
   $('#requirement-count').textContent = result && mode !== 'preview'
-    ? String(result.coverage.filter((ref) => ref.score < threshold).length)
+    ? String(gaps.requirements.size)
     : '—';
   let hint = '';
   if (result) {
@@ -396,11 +399,11 @@ function render() {
       [result.semantic ? '相似度' : '字面相似度', scoreText(mean)],
       [
         '找到对应的要求',
-        `${result.coverage.filter((s) => s.score >= threshold).length}/${source.length}`,
+        `${source.length - gaps.requirements.size}/${source.length}`,
       ],
       [
         '可能新增',
-        result.rows.filter((r) => r.candidates[0].score < threshold).length,
+        gaps.additions.size,
       ],
     ]) {
       const stat = el('div');
@@ -419,7 +422,7 @@ function render() {
     output.append(el('p', '正在计算当前筛选条件…', 'empty'));
   else if (mode === 'diff' || mode === 'review') {
     for (const row of result.rows) {
-      if (onlyGaps && row.candidates[0].score >= threshold) continue;
+      if (onlyGaps && !gaps.additions.has(row)) continue;
       const section = el('div', undefined, 'diff-row'),
         ref = source[row.candidates[0].index];
       section.dataset.index = String(row.index);
@@ -469,7 +472,7 @@ function render() {
       node.dataset.index = String(row.index);
       node.setAttribute('role', 'button');
       node.tabIndex = 0;
-      node.hidden = onlyGaps && row.candidates[0].score >= threshold;
+      node.hidden = onlyGaps && !gaps.additions.has(row);
       if (mode === 'lexical')
         decorateWords(node, source[row.candidates[0].index].text);
       else node.style.backgroundColor = heat(row.candidates[0].score);
@@ -498,7 +501,7 @@ function render() {
         if (marks.length && marks.every((mark) => mark.hidden))
           node.hidden = true;
       });
-      if (result.rows.every((row) => row.candidates[0].score >= threshold))
+      if (!gaps.additions.size)
         output.replaceChildren(el('p', '当前阈值下未发现可能新增的句子。', 'empty'));
     }
     updateActive();
@@ -513,7 +516,7 @@ function describeChanges(row) {
 }
 function locateRow(index) {
   active = index;
-  if (onlyGaps && result.rows[index].candidates[0].score >= threshold) {
+  if (onlyGaps && !gaps.additions.has(result.rows[index])) {
     onlyGaps = false;
     $('#only-gaps').checked = false;
     render();
@@ -554,7 +557,7 @@ function inspect() {
       el('div', scoreText(row.candidates[0].score), 'detail-score'),
       ...(row.changes.length ? [el('p', describeChanges(row), 'change-label')] : []),
       el('p', row.text, 'quote'),
-      el('div', row.candidates[0].score < threshold ? '未找到足够接近的要求' : '相关要求', 'detail-label'),
+      el('div', gaps.additions.has(row) ? '未找到足够接近的要求' : '相关要求', 'detail-label'),
     );
     for (const match of row.candidates) {
       if (match.score === 0 && !(row.changes.length && match === row.candidates[0])) continue;
@@ -586,9 +589,9 @@ function inspect() {
         'empty',
       ),
     );
-  const gaps = result?.coverage.filter((s) => s.score < threshold) || [];
-  $('#gap-count').textContent = result ? String(gaps.length) : '—';
-  for (const ref of gaps) {
+  const missing = gaps?.requirements;
+  $('#gap-count').textContent = result ? String(missing.size) : '—';
+  for (const ref of missing || []) {
     const nearest = result.rows[ref.targetIndex];
     if (ref.score === 0 && !(nearest.changes.length && nearest.candidates[0].index === ref.index)) {
       const gap = el('div', undefined, 'gap');
@@ -599,7 +602,7 @@ function inspect() {
     $('#gaps').append(reviewLink(ref.targetIndex,
       `${ref.label} · ${scoreText(ref.score)} · 查看最近产出`, ref.text));
   }
-  if (!gaps.length)
+  if (!missing?.size)
     $('#gaps').append(
       el(
         'p',
@@ -743,7 +746,7 @@ $('#paste-form').addEventListener('submit', (event) => {
       artifacts: [
         {
           id: 'a1',
-          title: 'AI 产出',
+          title: '粘贴的正文',
           text: $('#result-text').value,
           turnId: 't1',
           format: 'markdown',
