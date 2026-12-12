@@ -349,7 +349,7 @@ function render() {
           : '未接入语义模型，当前仅计算字面相似度。通过 Agent 接入配置本地模型或远程 API。';
   $('#threshold-value').textContent = threshold.toFixed(2);
   $('#counts').textContent =
-    `${selected.size} 轮 prompt · ${target.length} 句产出`;
+    `${selected.size} 轮要求 · 当前正文共 ${target.length} 句`;
   $('#summary').replaceChildren();
   $('#only-gaps').disabled = !result;
   const count = result?.rows.filter((row) => row.changes.length).length;
@@ -364,7 +364,9 @@ function render() {
     : '—';
   let hint = '';
   if (result) {
-    hint = '相似度只反映句子接近程度。关键变化检查数字、否定和部分条件，仍可能漏检。';
+    const guide = mode === 'semantic' || mode === 'lexical'
+      ? '点正文对照原句。' : '';
+    hint = guide + '关键变化检查数字、否定和部分条件，仍可能漏检。';
     if (current() === bookClub && threshold === 0.65) {
       hint = onlyGaps
         ? '茶点是原要求里没有的内容。取消「只看可能新增」查看整份通知。'
@@ -749,6 +751,12 @@ $('#paste-form').addEventListener('submit', (event) => {
       ],
     });
     $('#paste-dialog').close();
+    // In the hosted canvas the result is local and ready immediately. Show
+    // both sentences only when the details pane fits alongside the draft.
+    if (!capabilities && window.matchMedia('(min-width: 1180px)').matches &&
+        result?.rows.some((row) => row.changes.length)) {
+      $('#check-changes').click();
+    }
   } catch (e) {
     status(e.message);
   }
