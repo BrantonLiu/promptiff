@@ -152,7 +152,7 @@ test('remote mode requires opt-in and valid credentials; malformed vectors fail'
     assert.throws(() => validateVectors(value, 1));
 });
 test('loopback server protects session and model endpoints; serves inert canvas', async () => {
-  const { server, url } = await startServer({ sessions: [session] });
+  const { server, url } = await startServer({ sessions: [session], port: Number(process.env.PROMPTIFF_TEST_PORT || 0) });
   const base = new URL(url);
   const token = new URLSearchParams(base.hash.slice(1)).get('token');
   try {

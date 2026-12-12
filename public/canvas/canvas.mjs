@@ -1,6 +1,7 @@
 import {
   sentences,
   validateSession,
+  validateComparison,
   compare,
   diff,
   wordDiff,
@@ -11,7 +12,13 @@ import { demo, demoProvenance } from './demo.mjs';
 import { prepareDocument, renderDocument } from './document.mjs';
 import { demoVectors, demoModel } from './demo-vectors.mjs';
 import { colorPresets, colorStorageKey, readColors, blendColors } from './colors.mjs';
-let colors = readColors(window.localStorage);
+function loadColors() {
+  // Some embedded browsers throw when accessing the storage property itself.
+  let storage;
+  try { storage = window.localStorage; } catch { /* Use defaults. */ }
+  return readColors(storage);
+}
+let colors = loadColors();
 let sessions = [demo],
   sessionIndex = 0,
   artifactIndex = 1,
@@ -30,6 +37,9 @@ let capabilities = null,
   calculation = 0;
 const cache = new Map();
 let statusTimer;
+let comparisonError = '';
+let pending = false;
+let detailsTrigger = $('#toggle-details');
 function status(text) {
   $('#status').textContent = text;
   clearTimeout(statusTimer);
@@ -105,15 +115,20 @@ async function recalculate() {
   target = prepared.units.map((unit) => unit.text);
   vectors = null;
   result = null;
-  if (!source.length) {
-    render();
-    return;
-  }
-  const texts = [...new Set([...source.map((s) => s.text), ...target])];
+  pending = false;
+  comparisonError = '';
   if (mode === 'preview') {
     render();
     return;
   }
+  try {
+    validateComparison(source, target);
+  } catch (error) {
+    comparisonError = error.message;
+    render();
+    return;
+  }
+  const texts = [...new Set([...source.map((s) => s.text), ...target])];
   // No network request is made by the hosted canvas. A token identifies the local CLI only.
   if (
     mode === 'semantic' &&
@@ -123,11 +138,8 @@ async function recalculate() {
     const key = JSON.stringify(texts);
     if (cache.has(key)) vectors = cache.get(key);
     else {
-      $('#engine-notice').textContent =
-        capabilities.engine === 'local'
-          ? '本地模型正在计算句向量…'
-          : '正在将所选文本发送至已配置的远程 API…';
-      $('#output').replaceChildren(el('p', '正在计算当前筛选条件…', 'empty'));
+      pending = true;
+      render();
       try {
         const response = await fetch('/api/embeddings', {
           method: 'POST',
@@ -147,13 +159,15 @@ async function recalculate() {
           texts.map((text, i) => [text, data.vectors[i]]),
         );
         // Validate complete returned vectors before caching.
-        compare(source, target, vectors);
+        result = compare(source, target, vectors);
         cache.clear();
         cache.set(key, vectors);
       } catch (error) {
         if (revision !== calculation) return;
-        status(`语义计算失败：${error.message}`);
+        comparisonError = `语义计算失败，已切换为字面比对。${error.message}`;
         vectors = null;
+      } finally {
+        if (revision === calculation) pending = false;
       }
     }
   }
@@ -165,9 +179,9 @@ async function recalculate() {
   )
     vectors = demoVectors;
   try {
-    if (target.length) result = compare(source, target, vectors);
+    result ??= compare(source, target, vectors);
   } catch (error) {
-    status(error.message);
+    comparisonError = error.message;
   }
   render();
 }
@@ -224,7 +238,7 @@ for (const name of ['similar', 'different'])
     applyColors();
   });
 window.addEventListener('storage', (event) => {
-  if (event.key === colorStorageKey) { colors = readColors(window.localStorage); applyColors(); }
+  if (event.key === colorStorageKey) { colors = loadColors(); applyColors(); }
 });
 // Wrap text nodes without discarding Markdown emphasis, links or code formatting.
 function decorateWords(node, reference) {
@@ -265,8 +279,20 @@ function decorateWords(node, reference) {
 }
 function toggleDetails(open, focus = false) {
   $('#details').hidden = !open;
+  if (open && focus) $('#details').scrollTop = 0;
   $('#toggle-details').setAttribute('aria-expanded', String(open));
-  if (open && focus) $('#close-details').focus();
+  $('#check-changes').setAttribute('aria-expanded', String(open && $('#changes').open));
+  $('#check-requirements').setAttribute('aria-expanded', String(open && $('#requirements').open));
+  if (open && focus) {
+    detailsTrigger = $('#toggle-details');
+    $('#close-details').focus();
+  }
+}
+function closeDetails() {
+  toggleDetails(false);
+  const canReturn = detailsTrigger?.isConnected &&
+    !detailsTrigger.closest('[hidden]') && !detailsTrigger.disabled;
+  (canReturn ? detailsTrigger : $('#toggle-details')).focus();
 }
 function updateActive() {
   document.querySelectorAll('.sentence').forEach((node) => {
@@ -302,7 +328,7 @@ function render() {
               : '本地语义'
           : '字面预览 · 未接语义'
         : '字面比对';
-  $('#engine-status').textContent = engineName;
+  $('#engine-status').textContent = pending ? '语义计算中…' : engineName;
   $('#engine-notice').textContent =
     isDemo && !capabilities
       ? `示例使用 ${demoModel.name} 预先计算的真实句向量，筛选时在浏览器内重新匹配。导入自己的文本后需接入本地模型或远程 API，否则使用字面预览。`
@@ -315,7 +341,18 @@ function render() {
   $('#counts').textContent =
     `${selected.size} 轮 prompt · ${target.length} 句产出`;
   $('#summary').replaceChildren();
-  $('#only-gaps').disabled = mode === 'preview';
+  $('#only-gaps').disabled = !result;
+  const count = result?.rows.filter((row) => row.changes.length).length;
+  $('#check-changes').disabled = !result;
+  if (!result) toggleDetails(false);
+  $('#check-changes').classList.toggle('attention', count > 0);
+  $('#change-count').textContent = count ?? '—';
+  $('#check-requirements').disabled = !result || mode === 'preview';
+  $('#requirement-count').textContent = result && mode !== 'preview'
+    ? String(result.coverage.filter((ref) => ref.score < threshold).length)
+    : '—';
+  $('#comparison-note').hidden = !comparisonError;
+  $('#comparison-note').textContent = comparisonError;
   $('#legend').hidden =
     mode === 'preview' || mode === 'diff' || mode === 'review';
   $('#legend').replaceChildren(
@@ -340,7 +377,7 @@ function render() {
         `${result.coverage.filter((s) => s.score >= threshold).length}/${source.length}`,
       ],
       [
-        '低匹配',
+        '低匹配产出',
         result.rows.filter((r) => r.candidates[0].score < threshold).length,
       ],
     ]) {
@@ -349,24 +386,23 @@ function render() {
       $('#summary').append(stat);
     }
   } else
-    $('#summary').textContent =
-      mode === 'preview'
-        ? 'Markdown 阅读'
-        : !source.length
-          ? '未选择 prompt'
-          : '没有可比对的正文';
+    $('#summary').textContent = mode === 'preview' ? '原文预览'
+      : pending ? '正在计算…' : '暂未比对';
   const output = $('#output');
   output.replaceChildren();
   output.classList.toggle('filtered', onlyGaps && mode !== 'preview');
-  if (mode === 'preview' || (!result && source.length && !target.length))
+  if (mode === 'preview' || (!result && !pending))
     renderDocument(output, prepared);
   else if (!result)
-    output.append(el('p', '选择至少一轮 prompt 开始比对。', 'empty'));
+    output.append(el('p', '正在计算当前筛选条件…', 'empty'));
   else if (mode === 'diff' || mode === 'review') {
     for (const row of result.rows) {
       if (onlyGaps && row.candidates[0].score >= threshold) continue;
       const section = el('div', undefined, 'diff-row'),
         ref = source[row.candidates[0].index];
+      section.dataset.index = String(row.index);
+      section.tabIndex = -1;
+      if (row.changes.length) section.append(el('strong', '关键变化 · ', 'change-label'));
       section.append(el('small', `${ref.label} → 产出 ${row.index + 1}`));
       const ops = diff(ref.text, row.text);
       if (mode === 'diff') {
@@ -407,6 +443,7 @@ function render() {
     renderDocument(output, prepared, (node, unit) => {
       const row = result.rows[unit.index];
       node.className = 'sentence';
+      node.classList.toggle('flagged', !!row.changes.length);
       node.dataset.index = String(row.index);
       node.setAttribute('role', 'button');
       node.tabIndex = 0;
@@ -417,10 +454,13 @@ function render() {
       node.title = `${result.semantic ? '语义' : '字面'}相似度 ${scoreText(row.candidates[0].score)}`;
       function activate() {
         active = row.index;
+        detailsTrigger = node;
         toggleDetails(true);
         updateActive();
         inspect();
+        $('#details').scrollTop = 0;
       }
+      if (row.changes.length) node.title += ' · ' + describeChanges(row);
       node.addEventListener('click', activate);
       node.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -443,15 +483,53 @@ function render() {
   }
   inspect();
 }
+const changeLabels = { number: '数字或单位', negation: '否定', condition: '条件' };
+function describeChanges(row) {
+  return row.changes.map(({ type, from, to }) =>
+    `${changeLabels[type]}：${from.join('、') || '无'} → ${to.join('、') || '无'}`
+  ).join(' · ');
+}
+function locateRow(index) {
+  active = index;
+  if (onlyGaps && result.rows[index].candidates[0].score >= threshold) {
+    onlyGaps = false;
+    $('#only-gaps').checked = false;
+    render();
+  } else {
+    updateActive();
+    inspect();
+  }
+  const node = document.querySelector(`#output [data-index="${index}"]`);
+  toggleDetails(false);
+  node.focus({ preventScroll: true });
+  node.scrollIntoView({ block: 'center' });
+}
+function reviewLink(index, title, text) {
+  const node = el('button', undefined, 'gap');
+  node.append(el('small', title), el('span', text));
+  node.addEventListener('click', () => locateRow(index));
+  return node;
+}
 function inspect() {
   const box = $('#inspection');
   box.replaceChildren();
   $('#gaps').replaceChildren();
+  const list = $('#change-list');
+  list.replaceChildren();
+  const flagged = result?.rows.filter((row) => row.changes.length) || [];
+  $('#changes-total').textContent = result ? flagged.length : '—';
+  for (const item of flagged) {
+    const ref = source[item.candidates[0].index];
+    list.append(reviewLink(item.index, describeChanges(item),
+      `要求 · ${ref.text}\n产出 · ${item.text}`));
+  }
+  if (!flagged.length) list.append(el('p', result ? '未检测到关键变化。' : '暂无比对结果。', 'subtle'));
   const row = mode !== 'preview' && result?.rows[active];
   if (row) {
     box.append(
       el('div', result.semantic ? '语义相似度' : '字面相似度', 'detail-label'),
       el('div', scoreText(row.candidates[0].score), 'detail-score'),
+      ...(row.changes.length ? [el('p', describeChanges(row), 'change-label')] : []),
       el('p', row.text, 'quote'),
       el('div', '对应的 prompt', 'detail-label'),
     );
@@ -463,6 +541,8 @@ function inspect() {
         el('span', ref.text),
       );
       candidate.addEventListener('click', () => {
+        setTurnsOpen(true);
+        if (window.matchMedia('(max-width: 700px)').matches) toggleDetails(false);
         document.querySelectorAll('.turn').forEach((node, i) => {
           if (current().turns[i].id === ref.turnId) {
             node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -485,12 +565,8 @@ function inspect() {
   const gaps = result?.coverage.filter((s) => s.score < threshold) || [];
   $('#gap-count').textContent = result ? String(gaps.length) : '—';
   for (const ref of gaps) {
-    const node = el('div', undefined, 'gap');
-    node.append(
-      el('small', `${ref.label} · ${scoreText(ref.score)}`),
-      el('span', ref.text),
-    );
-    $('#gaps').append(node);
+    $('#gaps').append(reviewLink(ref.targetIndex,
+      `${ref.label} · ${scoreText(ref.score)} · 查看最近产出`, ref.text));
   }
   if (!gaps.length)
     $('#gaps').append(
@@ -509,6 +585,10 @@ function addSession(value) {
   resetSelection();
   renderSelectors();
   $('#settings-dialog').close();
+  toggleDetails(false);
+  if (mode === 'preview') mode = 'lexical';
+  onlyGaps = false;
+  $('#only-gaps').checked = false;
   void recalculate();
 }
 $('#sessions').addEventListener('change', () => {
@@ -605,10 +685,16 @@ $('#export').addEventListener('click', () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-$('#paste').addEventListener('click', () => {
+function openPaste() {
   $('#settings-dialog').close();
+  const warning = $('#paste-remote');
+  warning.hidden = capabilities?.engine !== 'remote' || mode !== 'semantic';
+  if (!warning.hidden) warning.textContent = `放入画布后将发送所选文本至 ${capabilities.endpoint} 进行远程计算。`;
   $('#paste-dialog').showModal();
-});
+  $('#prompt-text').focus();
+}
+$('#paste').addEventListener('click', openPaste);
+$('#new-comparison').addEventListener('click', openPaste);
 $('#paste-form').addEventListener('submit', (event) => {
   event.preventDefault();
   try {
@@ -640,8 +726,9 @@ for (const node of document.querySelectorAll('[data-close]'))
 function installPrompt() {
   const kind = $('#install-type').value,
     engine = $('#compute').value;
+  const engineArgs = `--engine ${engine}${engine === 'local' ? ' --python <虚拟环境中的python>' : ''}${engine === 'remote' ? ' --allow-remote' : ''}`;
   $('#install-prompt').value =
-    `请给我安装 Promptiff ${kind === 'skill' ? 'Skill 和本地 CLI' : '本地 CLI'}，用于比对当前会话中的原始 prompt 与 AI 产出。\n仓库：https://github.com/BrantonLiu/promptiff\n先读取仓库 docs/agent-canvas.md 并确认包含 cli/promptiff.mjs；使用仓库 main 或用户提供的本地 checkout；如果缺少安装文件，请报告版本不符。把仓库放到我本地专用工具目录，保留已有文件。${kind === 'skill' ? '运行 node cli/promptiff.mjs install --target <此 Agent 的技能目录>；Codex 可使用 ~/.agents/skills。' : ''}\n只使用当前会话可见的用户 prompt 和我指定的 AI 产出，保留原文、轮次与出处；不要搜索其他对话，也不要包含系统提示、密钥或工具日志。Codex 可运行 capture --current；若不可用，由你按文档导出 session.json。\n计算方式：${engine === 'local' ? '本地语义。创建独立 Python 环境并安装 cli/requirements.txt，首次下载模型后在本地推理。' : engine === 'remote' ? '远程语义。请先向我获取 API 服务地址、模型名及上传许可；密钥通过环境变量配置，不写入会话文件。' : '本地字面比对，不安装模型。'}\n运行 node cli/promptiff.mjs serve --session <session.json> --engine ${engine}${engine === 'local' ? ' --python <虚拟环境中的python>' : ''}${engine === 'remote' ? ' --allow-remote' : ''}，保持服务进程存活，将返回的完整本地链接在 Agent 侧边浏览器或系统浏览器打开。告诉我哪些内容已采集、哪些因会话权限不可见。`;
+    `请给我安装 Promptiff ${kind === 'skill' ? 'Skill 和本地 CLI' : '本地 CLI'}，用于比对当前会话中的原始 prompt 与 AI 产出。\n仓库：https://github.com/BrantonLiu/promptiff\n先读取仓库 docs/agent-canvas.md 并确认包含 cli/promptiff.mjs；使用仓库 main 或用户提供的本地 checkout；如果缺少安装文件，请报告版本不符。把仓库放到我本地专用工具目录，保留已有文件。${kind === 'skill' ? '运行 node cli/promptiff.mjs install --target <此 Agent 的技能目录>；Codex 可使用 ~/.agents/skills。' : ''}\n只使用当前会话可见的用户 prompt 和我指定的 AI 产出，保留原文、轮次与出处；不要搜索其他对话，也不要包含系统提示、密钥或工具日志。Codex 可运行 capture --current；若不可用，由你按文档导出 session.json。\n计算方式：${engine === 'local' ? '本地语义。创建独立 Python 环境并安装 cli/requirements.txt，首次下载模型后在本地推理。' : engine === 'remote' ? '远程语义。请先向我获取 API 服务地址、模型名及上传许可；密钥通过环境变量配置，不写入会话文件。' : '本地字面比对，不安装模型。'}\n先运行 node cli/promptiff.mjs compare --session <session.json> --out <新的 report.json 路径> ${engineArgs}，双向检查可能的遗漏和新增；相似度不代表要求已满足，仍需核对原文。\n再运行 node cli/promptiff.mjs serve --session <session.json> ${engineArgs}，保持服务进程存活，将返回的完整本地链接在 Agent 侧边浏览器或系统浏览器打开。一起交付产出、比对链接和简短核对结果。告诉我哪些内容已采集、哪些因会话权限不可见。`;
 }
 function settingsTab(name) {
   for (const tab of document.querySelectorAll('[data-settings]')) {
@@ -682,21 +769,36 @@ for (const tab of document.querySelectorAll('[data-settings]')) {
 $('#toggle-details').addEventListener('click', () =>
   toggleDetails($('#details').hidden, true),
 );
-$('#close-details').addEventListener('click', () => {
-  toggleDetails(false);
-  $('#toggle-details').focus();
-});
+function setTurnsOpen(open) {
+  $('#turns').classList.toggle('expanded', open);
+  $('#toggle-turns').setAttribute('aria-expanded', String(open));
+  $('#toggle-turns').textContent = open ? '收起轮次' : '展开轮次';
+}
+$('#toggle-turns').addEventListener('click', () =>
+  setTurnsOpen(!$('#turns').classList.contains('expanded')));
+for (const name of ['changes', 'requirements']) {
+  const button = $('#check-' + name);
+  const section = $('#' + name);
+  section.addEventListener('toggle', () => {
+    button.setAttribute('aria-expanded', String(section.open && !$('#details').hidden));
+  });
+  button.addEventListener('click', () => {
+    detailsTrigger = button;
+    section.open = true;
+    toggleDetails(true);
+    const summary = section.querySelector('summary');
+    summary.focus();
+    summary.scrollIntoView({ block: 'start' });
+  });
+}
+$('#close-details').addEventListener('click', closeDetails);
 document.addEventListener('keydown', (event) => {
   if (
     event.key === 'Escape' &&
     !document.querySelector('dialog[open]') &&
     !$('#details').hidden
   ) {
-    toggleDetails(false);
-    const selectedSentence = document.querySelector(
-      `.sentence[data-index="${active}"]`,
-    );
-    (selectedSentence || $('#toggle-details')).focus();
+    closeDetails();
   }
 });
 $('#install-type').addEventListener('change', installPrompt);

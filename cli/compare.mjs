@@ -1,4 +1,4 @@
-import { compare, sentences, validateSession, MAX_SENTENCES } from '../public/canvas/core.mjs';
+import { compare, sentences, validateSession, validateComparison } from '../public/canvas/core.mjs';
 import { prepareDocument } from '../public/canvas/document.mjs';
 import { embeddings } from './engine.mjs';
 
@@ -15,8 +15,7 @@ export async function compareSession(value, { artifactId, engine = 'lexical', py
     .map((text) => text.trim()).filter(Boolean)
     .map((text) => ({ text, turnId: turn.id, label: turn.label })));
   const target = prepareDocument(artifact.text, artifact.format).units.map((unit) => unit.text);
-  if (!source.length || !target.length) throw new Error('Prompt 与产出物须包含可比对的正文。');
-  if (source.length + target.length > MAX_SENTENCES) throw new Error('本次比对最多 600 个句子，请减少轮次或缩短产出物。');
+  validateComparison(source, target);
   let vectors = null;
   if (engine !== 'lexical') {
     const texts = [...new Set([...source.map((item) => item.text), ...target])];

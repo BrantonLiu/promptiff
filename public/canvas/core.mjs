@@ -87,50 +87,131 @@ function grams(text) {
 }
 export function lexical(a, b) {
   if (a === b) return 1;
-  const x = grams(a),
-    y = grams(b);
-  if (!x.size || !y.size) return 0;
-  return (2 * [...x].filter((item) => y.has(item)).length) / (x.size + y.size);
+  return dice(grams(a), grams(b));
 }
-export function cosine(a, b) {
+function dice(x, y) {
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  for (const gram of x) if (y.has(gram)) shared++;
+  return (2 * shared) / (x.size + y.size);
+}
+
+function vectorInfo(values, dimensions) {
   if (
-    !Array.isArray(a) ||
-    !Array.isArray(b) ||
-    !a.length ||
-    a.length !== b.length ||
-    [...a, ...b].some((n) => !Number.isFinite(n))
+    !Array.isArray(values) ||
+    !values.length ||
+    (dimensions !== undefined && values.length !== dimensions) ||
+    values.some((n) => !Number.isFinite(n))
   )
     throw new Error('无效的语义向量。');
-  const normA = Math.hypot(...a),
-    normB = Math.hypot(...b);
-  if (!normA || !normB) throw new Error('语义向量不能为零。');
-  return Math.max(
-    -1,
-    Math.min(1, a.reduce((sum, n, i) => sum + n * b[i], 0) / normA / normB),
-  );
+  const norm = Math.hypot(...values);
+  if (!norm || !Number.isFinite(norm)) throw new Error('语义向量长度无效。');
+  return { values, norm };
 }
-export function compare(source, target, vectors = null) {
-  if (!source.length || !target.length)
-    throw new Error('请选择至少一轮 prompt 和一个非空产出物。');
+function similarity(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.values.length; i++) sum += a.values[i] * b.values[i];
+  return Math.max(-1, Math.min(1, sum / a.norm / b.norm));
+}
+export function cosine(a, b) {
+  return similarity(vectorInfo(a), vectorInfo(b, a.length));
+}
+
+export function validateComparison(source, target) {
+  if (!source.length) throw new Error('请选择至少一轮 prompt 开始比对。');
+  if (!target.length)
+    throw new Error('产出没有可比对的正文，标题与表头不计分。');
   if (source.length + target.length > MAX_SENTENCES)
     throw new Error('本次比对最多 600 个句子，请减少轮次或缩短产出物。');
-  const score = vectors ? (a, b) => cosine(vectors[a], vectors[b]) : lexical;
-  const matrix = target.map((text) =>
-    source.map((ref) => score(text, ref.text)),
-  );
-  const rows = target.map((text, i) => ({
-    text,
-    index: i,
-    candidates: matrix[i]
-      .map((value, index) => ({ index, score: value }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3),
-  }));
-  const coverage = source.map((ref, i) => ({
+}
+
+// Inspect the closest sentence independently of the similarity threshold.
+// Keep the original tokens so a reviewer can see exactly what changed.
+const signals = [
+  [
+    'number',
+    /(?:[+\-−]\s*)?[$¥€£]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][+-]?\d+)?(?:\s*(?:%|‰|万元|亿元|元|美元|人民币|天|年|月|日|小时|分钟|毫秒|秒|公斤|千克|克|公里|米|次|个|人|(?:[kmgt]?i?b|kg|ms|km|cm|hours?|days?|minutes?|seconds?)\b))?/giu,
+  ],
+  [
+    'negation',
+    /禁止|没有|不得|无需|不可|不能|不许|不要|不|严禁|拒绝|未曾|未能|无须|\b(?:not|never|no|without|cannot|forbidden|prohibited)\b|n['’]t\b/giu,
+  ],
+  [
+    'condition',
+    /至少|至多|最多|最少|超过|低于|高于|少于|大于|小于|必须|应当|可以|允许|仅限|仅当|只有|除非|只允许|>=?|<=?|[≤≥]|\b(?:must|may|shall|should|optional|required|only|unless|at (?:least|most)|more than|less than)\b/giu,
+  ],
+];
+export function keyChanges(before, after) {
+  if (before === after) return [];
+  const changes = [];
+  for (const [type, pattern] of signals) {
+    const tokens = (text) =>
+      (text.match(pattern) || []).map((token) => token.trim());
+    const from = tokens(before),
+      to = tokens(after);
+    const normalize = (values) => values.join('|').replace(/\s/g, '');
+    if (normalize(from) !== normalize(to)) changes.push({ type, from, to });
+  }
+  return changes;
+}
+
+export function compare(source, target, vectors = null) {
+  validateComparison(source, target);
+  // Never retain user text or vector data across comparisons.
+  const features = new Map();
+  let dimensions;
+  for (const text of [...source.map((item) => item.text), ...target]) {
+    if (features.has(text)) continue;
+    const feature = vectors
+      ? vectorInfo(vectors[text], dimensions)
+      : grams(text);
+    if (vectors) dimensions = feature.values.length;
+    features.set(text, feature);
+  }
+  const coverage = source.map((ref, index) => ({
     ...ref,
-    index: i,
-    score: Math.max(...matrix.map((row) => row[i])),
+    index,
+    score: -Infinity,
+    targetIndex: -1,
   }));
+  const rows = target.map((text, index) => {
+    const current = features.get(text);
+    const candidates = [];
+    for (let i = 0; i < source.length; i++) {
+      const ref = source[i].text;
+      const other = features.get(ref);
+      const score = vectors
+        ? similarity(current, other)
+        : text === ref
+          ? 1
+          : dice(current, other);
+      if (score > coverage[i].score) {
+        coverage[i].score = score;
+        coverage[i].targetIndex = index;
+      }
+      // Insertion in source order preserves the original stable tie break.
+      if (candidates.length === 3 && score <= candidates[2].score) continue;
+      let at = candidates.length;
+      while (at && candidates[at - 1].score < score) at--;
+      candidates.splice(at, 0, { index: i, score });
+      if (candidates.length > 3) candidates.pop();
+    }
+    const best = candidates[0];
+    const ref = source[best.index].text;
+    // Avoid flagging unrelated low-score matches. Keep short edits such as
+    // "至少" → "至多" if the surrounding text still matches.
+    const context = (value) =>
+      signals
+        .reduce((s, [, pattern]) => s.replace(pattern, ''), value)
+        .replace(/\s/g, '');
+    const changes =
+      best.score >= (vectors ? 0.8 : 0.35) ||
+      (vectors && lexical(ref, text) >= 0.35) ||
+      context(ref) === context(text)
+        ? keyChanges(ref, text)
+        : [];
+    return { text, index, candidates, changes };
+  });
   return { rows, coverage, semantic: !!vectors };
 }
 const wordSegmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });

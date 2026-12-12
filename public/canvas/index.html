@@ -12,6 +12,7 @@
         ><span>P</span> promptiff <small> / 画布</small></a
       >
       <div class="top-actions">
+        <button id="new-comparison" class="primary" aria-haspopup="dialog" aria-controls="paste-dialog">新建比对</button>
         <span id="privacy" class="privacy">本地浏览</span
         ><button id="settings" class="settings-trigger" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 13.4 1.1.9-1.5 2.6-1.4-.4a8 8 0 0 1-1.8 1l-.3 1.5h-3l-.3-1.5a8 8 0 0 1-1.8-1l-1.4.4-1.5-2.6 1.1-.9a8 8 0 0 1 0-2l-1.1-.9 1.5-2.6 1.4.4a8 8 0 0 1 1.8-1l.3-1.5h3l.3 1.5a8 8 0 0 1 1.8 1l1.4-.4 1.5 2.6-1.1.9a8 8 0 0 1 0 2Z" transform="translate(-1 -0.4)"/></svg></button>
       </div>
@@ -24,6 +25,7 @@
         </div>
         <div class="section-row">
           <h1>Prompt 轮次 <span id="selected-count"></span></h1>
+          <button id="toggle-turns" aria-controls="turns" aria-expanded="false">展开轮次</button>
           <button id="all">全选</button>
         </div>
         <div id="turns"></div>
@@ -63,10 +65,13 @@
         </div>
         <div class="reading-meta">
           <div class="summary" id="summary"></div>
+          <button id="check-requirements" aria-expanded="false" aria-controls="details">低匹配要求 <span id="requirement-count">—</span></button>
+          <button id="check-changes" aria-controls="details" aria-expanded="false">关键变化 <span id="change-count">—</span></button>
           <label class="filter"
-            ><input id="only-gaps" type="checkbox" /> 只看低匹配</label
+            ><input id="only-gaps" type="checkbox" /> 只看低匹配产出</label
           >
         </div>
+        <p id="comparison-note" class="comparison-note" hidden></p>
         <div id="viewport" class="viewport">
           <div id="board" class="board">
             <article class="paper">
@@ -90,12 +95,18 @@
       </section>
       <aside id="details" class="details" aria-label="句子出处" hidden>
         <div class="detail-head">
-          <h2>句子出处</h2>
-          <button id="close-details" aria-label="关闭句子出处">×</button>
+          <h2>比对详情</h2>
+          <button id="close-details" aria-label="关闭比对详情">×</button>
         </div>
         <div id="inspection"></div>
-        <details class="gaps-section">
+        <details id="changes" class="gaps-section">
+          <summary>关键变化 <span id="changes-total"></span></summary>
+          <p class="subtle">对照最相近的要求和产出，核对数字、否定和条件。提示可能有误或遗漏。</p>
+          <div id="change-list"></div>
+        </details>
+        <details id="requirements" class="gaps-section">
           <summary>低匹配要求 <span id="gap-count"></span></summary>
+          <p class="subtle">当前产出中未找到足够接近的句子；请结合原文确认是否遗漏。</p>
           <div id="gaps"></div>
         </details>
       </aside>
@@ -255,6 +266,8 @@
         <h2 id="paste-title">新建比对</h2>
         <button data-close="paste-dialog" aria-label="关闭文本输入">×</button>
       </div>
+      <p class="subtle">先粘贴一轮要求和一份产出；多轮 prompt 可通过会话 JSON 导入。刷新前可导出会话。</p>
+      <p id="paste-remote" class="subtle" hidden></p>
       <form id="paste-form">
         <label for="prompt-text">你的 prompt</label
         ><textarea

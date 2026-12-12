@@ -133,3 +133,7 @@ HF_HUB_OFFLINE=1 node scripts/build-canvas-demo.mjs .venv/bin/python
 ```
 
 生成器仅计算 `public/canvas/demo.mjs` 中整理过的示例，不读取其他会话。`demo-vectors.mjs` 记录模型 revision、384 维向量和文本 SHA-256；测试确保内容变化后不会沿用过期向量。
+
+## 核对关键变化
+
+报告的每个 `rows[]` 条目包含 `changes`，记录与首选候选句之间的数字或单位（`number`）、否定（`negation`）、条件（`condition`）变化。每项的 `from` 和 `to` 分别列出要求和产出的相关片段。先读有提示的原句，再查低匹配项。空数组不能证明含义一致，规则范围见[计算方法](methodology.md)。`coverage[].targetIndex` 是最接近的产出句在 `rows` 中从零开始的下标，同分取最早一句。

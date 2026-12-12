@@ -125,13 +125,7 @@ function blocks(text) {
 }
 
 export function prepareDocument(text, format = 'markdown') {
-  if (format === 'json') {
-    try {
-      text = JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      /* Preserve invalid JSON for inspection. */
-    }
-  }
+  // Preserve JSON source verbatim, including large integers and duplicate keys.
   const tree =
     format === 'markdown'
       ? blocks(text)
